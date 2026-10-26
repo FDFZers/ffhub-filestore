@@ -1,7 +1,6 @@
 package router
 
 import (
-	"ffhub-filestore/internal/handler/download"
 	"ffhub-filestore/internal/handler/file"
 	"ffhub-filestore/internal/handler/healthcheck"
 	"ffhub-filestore/internal/handler/misc"
@@ -18,7 +17,12 @@ func under(path, prefix string) bool {
 }
 
 func InitRouter(r *gin.Engine) {
-	apiCors := cors.Default()
+	apiCors := cors.New(cors.Config{
+		AllowAllOrigins: true,
+		AllowMethods:    []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"},
+		AllowHeaders:    []string{"Origin", "Content-Length", "Content-Type", "Authorization"},
+		MaxAge:          12 * time.Hour,
+	})
 	internalCors := cors.New(cors.Config{
 		AllowOriginFunc: func(origin string) bool {
 			if origin == "https://fdfz.top" {
@@ -27,7 +31,7 @@ func InitRouter(r *gin.Engine) {
 			return strings.HasPrefix(origin, "https://") && strings.HasSuffix(origin, ".fdfz.top")
 		},
 		AllowMethods:     []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
-		AllowHeaders:     []string{"Origin", "Content-Type", "Authorization", "X-Api-Key"},
+		AllowHeaders:     []string{"Origin", "Content-Type", "Authorization"},
 		AllowCredentials: true,
 		MaxAge:           12 * time.Hour,
 	})
@@ -46,8 +50,7 @@ func InitRouter(r *gin.Engine) {
 
 	misc.InitRoutes(v1, internal)
 	upload.InitRoutes(internal)
-	download.InitRoutes(internal)
-	file.InitRoutes(v1)
+	file.InitRoutes(v1, internal)
 }
 
 func InitHealthCheckRouter(r *gin.Engine) {

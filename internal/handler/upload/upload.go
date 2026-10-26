@@ -19,21 +19,20 @@ import (
 )
 
 func InitRoutes(internal *gin.RouterGroup) {
-	internal.POST("/upload/store", middleware.RequireAPIKey(), storeFileHandler)
+	internal.POST("/upload/store", storeFileHandler)
 }
 
 type storeFileReq struct {
-	Slug         string      `json:"slug,omitempty"`
-	FilePath     string      `json:"file_path,omitempty"`
-	FileName     string      `json:"file_name,omitempty"`
+	Slug         string      `json:"slug"`
+	FilePath     string      `json:"file_path"`
+	FileName     string      `json:"file_name"`
+	Description  string      `json:"description"`
 	ContentType  null.String `json:"content_type"`
 	SHA512       null.String `json:"sha512"`
-	IsPrivate    bool        `json:"is_private"`
 	ShouldUpsert bool        `json:"should_upsert"`
 	ShouldCopy   bool        `json:"should_copy"`
 	UserID       null.Int64  `json:"user_id"`
 	AppID        null.Int64  `json:"app_id"`
-	BanComment   null.String `json:"ban_comment"`
 }
 
 func storeFileHandler(c *gin.Context) {
@@ -47,19 +46,37 @@ func storeFileHandler(c *gin.Context) {
 		return
 	}
 
+	if authErr := middleware.VerifyHMAC(c, req.Slug); authErr != nil {
+		authErr.Respond(c)
+		return
+	}
+	if strings.TrimSpace(req.FilePath) == "" {
+		errs.BadRequestError().AppendDetails("无效的文件路径", "文件上传失败").Respond(c)
+		return
+	}
+	if req.SHA512.Valid && !fileutils.ValidSHA512(req.SHA512.String) {
+		errs.BadRequestError().AppendDetails("无效的SHA512", "文件上传失败").Respond(c)
+		return
+	}
+
 	src, err := fileutils.SafeJoin(cfg.C.SharedDir, path.Clean(req.FilePath))
 	if err != nil {
 		errs.BadRequestError().AppendDetails("无效的文件路径", "文件上传失败").Respond(c)
 		return
 	}
 
-	if _, err := os.Stat(src); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+	info, statErr := os.Stat(src)
+	if statErr != nil {
+		if errors.Is(statErr, os.ErrNotExist) {
 			errs.NotFoundError().AppendDetails("无法找到文件", "文件上传失败").Respond(c)
 			return
 		}
-		errs.CreateAndLogInternalError(err, "Failed to stat source file").
+		errs.CreateAndLogInternalError(statErr, "Failed to stat source file").
 			AppendDetails("文件读取失败", "文件上传失败").Respond(c)
+		return
+	}
+	if !info.Mode().IsRegular() {
+		errs.BadRequestError().AppendDetails("无效的文件路径", "文件上传失败").Respond(c)
 		return
 	}
 
@@ -81,6 +98,11 @@ func storeFileHandler(c *gin.Context) {
 			return
 		}
 		req.ContentType = null.StringFrom(contentType)
+	}
+
+	fileName := req.FileName
+	if fileName == "" {
+		fileName = path.Base(src)
 	}
 
 	exists, sErr := filemeta.CheckSHA512Exists(c.Request.Context(), sha512)
@@ -108,28 +130,32 @@ func storeFileHandler(c *gin.Context) {
 		}
 	}
 
-	var creationErr *errs.Error
 	meta := &model.FileMetadata{
-		Slug:        null.StringFrom(req.Slug),
+		Slug:        req.Slug,
 		SHA512:      sha512,
-		Filename:    req.FileName,
+		Filename:    fileName,
+		Description: req.Description,
 		ContentType: req.ContentType.String,
-		IsPrivate:   req.IsPrivate,
 		UserID:      req.UserID,
 		AppID:       req.AppID,
-		BanComment:  req.BanComment,
 	}
+
 	if req.ShouldUpsert {
 		var oldSHA512 string
+		var creationErr *errs.Error
 		oldSHA512, creationErr = filemeta.UpsertFileMetaBySlug(c.Request.Context(), meta)
+		if creationErr != nil {
+			creationErr.AppendDetails("文件上传失败").Respond(c)
+			fileutils.RemoveOrphanBlob(sha512)
+			return
+		}
 		fileutils.RemoveOrphanBlob(oldSHA512)
 	} else {
-		creationErr = filemeta.CreateFileMeta(c.Request.Context(), meta)
-	}
-	if creationErr != nil {
-		creationErr.AppendDetails("文件上传失败").Respond(c)
-		fileutils.RemoveOrphanBlob(sha512)
-		return
+		if creationErr := filemeta.CreateFileMeta(c.Request.Context(), meta); creationErr != nil {
+			creationErr.AppendDetails("文件上传失败").Respond(c)
+			fileutils.RemoveOrphanBlob(sha512)
+			return
+		}
 	}
 
 	c.JSON(http.StatusOK, gin.H{})

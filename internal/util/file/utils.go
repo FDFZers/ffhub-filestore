@@ -18,6 +18,8 @@ import (
 	"time"
 )
 
+const sha512Size = sha512.Size
+
 func CopyFile(src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {
@@ -120,11 +122,32 @@ func DetectContentType(path string) (string, error) {
 	return http.DetectContentType(head[:n]), nil
 }
 
+func ValidSHA512(sha512 string) bool {
+	if len(sha512) != 2*sha512Size {
+		return false
+	}
+	_, err := hex.DecodeString(sha512)
+	return err == nil
+}
+
+func BlobExists(sha512 string) (bool, error) {
+	if !ValidSHA512(sha512) {
+		return false, nil
+	}
+	if _, err := os.Stat(storage.FilePath(sha512)); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
 func RemoveOrphanBlob(sha512 string) {
-	path := storage.FilePath(sha512)
-	if path == "" {
+	if !ValidSHA512(sha512) {
 		return
 	}
+	path := storage.FilePath(sha512)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

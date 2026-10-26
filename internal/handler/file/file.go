@@ -7,78 +7,72 @@ import (
 	"mime"
 	"net/http"
 	"os"
-	"strings"
 
 	"ffhub-filestore/internal/errs"
+	"ffhub-filestore/internal/middleware"
+	"ffhub-filestore/internal/model"
+	"ffhub-filestore/internal/service/fileban"
 	"ffhub-filestore/internal/service/filemeta"
-	"ffhub-filestore/internal/service/session"
 	"ffhub-filestore/internal/service/storage"
+	fileutils "ffhub-filestore/internal/util/file"
 
 	"github.com/gin-gonic/gin"
 )
 
-func InitRoutes(api *gin.RouterGroup) {
-	api.GET("/file/*slug", func(c *gin.Context) {
-		serveFile(c, c.Param("slug"))
-	})
-	api.GET("/info/*slug", func(c *gin.Context) {
-		fileInfo(c, c.Param("slug"))
-	})
+func pathSlug(c *gin.Context) string {
+	return c.Param("slug")
 }
 
-func bearerToken(c *gin.Context) string {
-	auth := c.GetHeader("Authorization")
-	const prefix = "Bearer "
-	if strings.HasPrefix(auth, prefix) {
-		return strings.TrimSpace(auth[len(prefix):])
-	}
-	return ""
+func InitRoutes(api, internal *gin.RouterGroup) {
+	authedApi := api.Group("", middleware.RequireHMAC(pathSlug))
+	authedInternal := internal.Group("", middleware.RequireHMAC(pathSlug))
+
+	authedApi.GET("/file/*slug", func(c *gin.Context) {
+		serveFile(c, c.Param("slug"))
+	})
+	authedApi.GET("/info/*slug", func(c *gin.Context) {
+		fileInfo(c, c.Param("slug"))
+	})
+
+	authedInternal.PUT("/info/update/*slug", updateFileHandler)
+	authedInternal.DELETE("/delete/*slug", deleteFileHandler)
+	authedInternal.PUT("/ban/*slug", banFileHandler)
+	authedInternal.DELETE("/ban/*slug", unbanFileHandler)
+}
+
+type fileInfoResponse struct {
+	*model.FileMetadata
+	Ban *model.FileBan `json:"ban"`
 }
 
 func fileInfo(c *gin.Context, slug string) {
+	c.Header("Cache-Control", "private, no-store")
+
 	meta, err := filemeta.GetFileMetaBySlug(c.Request.Context(), slug)
 	if err != nil {
 		err.AppendDetails("文件访问失败").Respond(c)
 		return
 	}
 
-	if meta.BanComment.Valid {
-		c.JSON(http.StatusOK, gin.H{"ban_comment": meta.BanComment.String})
+	ban, banErr := fileban.GetActiveBan(c.Request.Context(), meta.ID)
+	if banErr != nil {
+		banErr.AppendDetails("文件访问失败").Respond(c)
 		return
 	}
 
-	if meta.IsPrivate {
-		token := bearerToken(c)
-		if token == "" {
-			errs.UnauthorizedError().AppendDetails("无法访问私密文件", "文件访问失败").Respond(c)
-			return
-		}
-		if len(token) != 32 {
-			errs.UnauthorizedError().AppendDetails("无效的下载令牌", "文件访问失败").Respond(c)
-			return
-		}
-		s, err := session.GetDownloadSessionByToken(c.Request.Context(), token)
-		if err != nil {
-			err.AppendDetails("文件访问失败").Respond(c)
-			return
-		}
-		if s == nil || s.Slug != slug {
-			errs.UnauthorizedError().AppendDetails("无效的下载令牌", "文件访问失败").Respond(c)
-			return
-		}
+	exists, statErr := fileutils.BlobExists(meta.SHA512)
+	if statErr != nil {
+		errs.CreateAndLogInternalError(statErr, "Failed to stat blob", "sha512", meta.SHA512).
+			AppendDetails("文件读取失败", "文件访问失败").Respond(c)
+		return
+	}
+	if !exists {
+		removeMissingFileMeta(c, meta)
+		errs.NotFoundError().AppendDetails("文件不存在", "文件访问失败").Respond(c)
+		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"id":           meta.ID,
-		"slug":         meta.Slug,
-		"sha512":       meta.SHA512,
-		"filename":     meta.Filename,
-		"content_type": meta.ContentType,
-		"is_private":   meta.IsPrivate,
-		"user_id":      meta.UserID,
-		"app_id":       meta.AppID,
-		"created_at":   meta.CreatedAt,
-	})
+	c.JSON(http.StatusOK, fileInfoResponse{FileMetadata: meta, Ban: ban})
 }
 
 func serveFile(c *gin.Context, slug string) {
@@ -88,52 +82,30 @@ func serveFile(c *gin.Context, slug string) {
 		return
 	}
 
-	if meta.BanComment.Valid {
-		errs.ForbiddenError().AppendDetails("文件已被封禁", "文件访问失败").Respond(c)
+	ban, banErr := fileban.GetActiveBan(c.Request.Context(), meta.ID)
+	if banErr != nil {
+		banErr.AppendDetails("文件访问失败").Respond(c)
+		return
+	}
+	if ban != nil {
+		details := []string{"文件已被封禁"}
+		if ban.Comment != "" {
+			details = append(details, ban.Comment)
+		}
+		details = append(details, "文件访问失败")
+		errs.ForbiddenError().AppendDetails(details...).Respond(c)
 		return
 	}
 
-	if !meta.IsPrivate {
-		requestHash := c.Query("v")
-		if requestHash != meta.SHA512 {
-			q := c.Request.URL.Query()
-			q.Set("v", meta.SHA512)
-			target := c.Request.URL.EscapedPath() + "?" + q.Encode()
-			c.Header("Cache-Control", "no-cache")
-			c.Redirect(http.StatusFound, target)
-			return
-		}
-	}
-
-	if meta.IsPrivate {
-		token := bearerToken(c)
-		if token == "" {
-			errs.UnauthorizedError().AppendDetails("无法访问私密文件", "文件访问失败").Respond(c)
-			return
-		}
-		if len(token) != 32 {
-			errs.UnauthorizedError().AppendDetails("无效的下载令牌", "文件访问失败").Respond(c)
-			return
-		}
-		s, err := session.GetDownloadSessionByToken(c.Request.Context(), token)
-		if err != nil {
-			err.AppendDetails("文件访问失败").Respond(c)
-			return
-		}
-		if s == nil || s.Slug != slug {
-			errs.UnauthorizedError().AppendDetails("无效的下载令牌", "文件访问失败").Respond(c)
-			return
-		}
-		defer session.DeleteDownloadSessionByToken(c.Request.Context(), token)
-	}
-
-	f, fErr := os.Open(storage.FilePath(meta.SHA512))
-	if fErr != nil {
-		if errors.Is(fErr, fs.ErrNotExist) {
+	f, openErr := os.Open(storage.FilePath(meta.SHA512))
+	if openErr != nil {
+		if errors.Is(openErr, fs.ErrNotExist) {
+			removeMissingFileMeta(c, meta)
 			errs.NotFoundError().AppendDetails("文件不存在", "文件访问失败").Respond(c)
 			return
 		}
-		errs.NotFoundError().AppendDetails("文件读取失败", "文件访问失败").Respond(c)
+		errs.CreateAndLogInternalError(openErr, "Failed to open blob", "sha512", meta.SHA512).
+			AppendDetails("文件读取失败", "文件访问失败").Respond(c)
 		return
 	}
 	defer func(f *os.File) {
@@ -144,12 +116,17 @@ func serveFile(c *gin.Context, slug string) {
 
 	c.Header("Content-Type", meta.ContentType)
 	c.Header("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": meta.Filename}))
+	c.Header("Cache-Control", "private, no-store")
 
-	if meta.IsPrivate {
-		c.Header("Cache-Control", "private, no-store")
-	} else {
-		c.Header("Cache-Control", "public, max-age=31536000, immutable")
+	http.ServeContent(c.Writer, c.Request, meta.Filename, meta.UpdatedAt, f)
+}
+
+func removeMissingFileMeta(c *gin.Context, meta *model.FileMetadata) {
+	if err := filemeta.DeleteFileMeta(c.Request.Context(), meta.ID); err != nil {
+		slog.Warn("Failed to delete file meta with missing blob",
+			"id", meta.ID, "slug", meta.Slug, "sha512", meta.SHA512, "error", err.Info)
+		return
 	}
-
-	http.ServeContent(c.Writer, c.Request, meta.Filename, meta.CreatedAt, f)
+	slog.Warn("Deleted file meta with missing blob",
+		"id", meta.ID, "slug", meta.Slug, "sha512", meta.SHA512)
 }

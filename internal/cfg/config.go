@@ -12,10 +12,10 @@ var C *Config
 type Config struct {
 	PostgresURL    string
 	RedisURL       string
-	APIKey         string
+	HMACSecret     string
+	HMACWindow     time.Duration
 	TrustedProxies []string
 	SharedDir      string
-	DownloadTTL    time.Duration
 }
 
 func LoadConfig() error {
@@ -28,10 +28,18 @@ func LoadConfig() error {
 	if cfg.RedisURL, err = requireEnv("REDIS_URL"); err != nil {
 		return err
 	}
-	if cfg.APIKey, err = requireEnv("API_KEY"); err != nil {
+
+	cfg.SharedDir = env("SHARED_DIR", "./shared")
+
+	if cfg.HMACSecret, err = requireEnv("HMAC_SECRET"); err != nil {
 		return err
-	} else if len(cfg.APIKey) == 0 {
-		return fmt.Errorf("API key not set")
+	} else if len(cfg.HMACSecret) == 0 {
+		return fmt.Errorf("HMAC secret not set")
+	}
+
+	cfg.HMACWindow = envDur("HMAC_WINDOW", 5*time.Minute)
+	if cfg.HMACWindow <= 0 {
+		return fmt.Errorf("HMAC window must be positive")
 	}
 
 	for p := range strings.SplitSeq(env("TRUSTED_PROXIES", ""), ",") {
@@ -39,9 +47,6 @@ func LoadConfig() error {
 			cfg.TrustedProxies = append(cfg.TrustedProxies, p)
 		}
 	}
-
-	cfg.SharedDir = env("SHARED_DIR", "./shared")
-	cfg.DownloadTTL = envDur("DOWNLOAD_TTL", 5*time.Minute)
 
 	C = cfg
 	return nil

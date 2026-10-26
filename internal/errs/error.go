@@ -40,23 +40,45 @@ func (e *Error) Respond(c *gin.Context) {
 	c.JSON(e.HTTPCode, e.Info)
 }
 
+func (e *Error) Abort(c *gin.Context) {
+	c.AbortWithStatusJSON(e.HTTPCode, e.Info)
+}
+
 func InternalError() *Error {
 	return CreateError(http.StatusInternalServerError, "internal_error")
 }
 func BadRequestError() *Error {
 	return CreateError(http.StatusBadRequest, "bad_request")
 }
-func UnauthorizedError() *Error {
-	return CreateError(http.StatusUnauthorized, "unauthorized")
+func IllegalStateError() *Error {
+	return CreateError(http.StatusForbidden, "illegal_state")
+}
+func RequestTooLargeError() *Error {
+	return CreateError(http.StatusRequestEntityTooLarge, "request_too_large")
+}
+func RateLimitExceededError() *Error {
+	return CreateError(http.StatusTooManyRequests, "rate_limit_exceeded")
+}
+func ForbiddenError() *Error {
+	return CreateError(http.StatusForbidden, "forbidden")
+}
+func InvalidTokenError() *Error {
+	return CreateError(http.StatusUnauthorized, "invalid_token")
+}
+func TokenExpiredError() *Error {
+	return CreateError(http.StatusUnauthorized, "token_expired")
+}
+func PermissionDeniedError() *Error {
+	return CreateError(http.StatusForbidden, "permission_denied")
+}
+func UnsupportedMediaTypeError() *Error {
+	return CreateError(http.StatusUnsupportedMediaType, "unsupported_media_type")
 }
 func NotFoundError() *Error {
 	return CreateError(http.StatusNotFound, "not_found")
 }
 func ConflictError() *Error {
 	return CreateError(http.StatusConflict, "conflict")
-}
-func ForbiddenError() *Error {
-	return CreateError(http.StatusForbidden, "forbidden")
 }
 
 func CreateAndLogInternalError[T any](err T, log string, args ...any) *Error {
@@ -66,13 +88,13 @@ func CreateAndLogInternalError[T any](err T, log string, args ...any) *Error {
 
 func CreatePGError(err error, item, log string) *Error {
 	if errors.Is(err, pgx.ErrNoRows) {
-		return NotFoundError().AppendDetails(fmt.Sprintf("“%s”不存在", item))
+		return NotFoundError().AppendDetails(fmt.Sprintf("“%s”不存在", item), "PostreSQL 错误")
 	}
 
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || !strings.HasPrefix(pgErr.Code, "23") {
-		return CreateAndLogInternalError(err, log).AppendDetails("数据库内部错误")
+		return CreateAndLogInternalError(err, log).AppendDetails("PostreSQL 错误")
 	}
 
-	return ConflictError().AppendDetails(fmt.Sprintf("“%s”冲突", pgErr.ConstraintName))
+	return ConflictError().AppendDetails(fmt.Sprintf("“%s”冲突", pgErr.ConstraintName), "PostreSQL 错误")
 }
