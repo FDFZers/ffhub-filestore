@@ -50,7 +50,7 @@ func InitRouter(r *gin.Engine) {
 
 	misc.InitRoutes(v1, internal)
 	upload.InitRoutes(internal)
-	file.InitRoutes(v1, internal)
+	file.InitRoutes(internal)
 }
 
 func InitHealthCheckRouter(r *gin.Engine) {

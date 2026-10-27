@@ -44,7 +44,7 @@ type updateFileReq struct {
 	AppID       Optional[int64]  `json:"app_id"`
 }
 
-func updateFileHandler(c *gin.Context) {
+func updateFileMetaHandler(c *gin.Context) {
 	slug := pathSlug(c)
 	if !strings.HasPrefix(slug, "/") {
 		errs.BadRequestError().AppendDetails("无效的 Slug", "文件数据修改失败").Respond(c)

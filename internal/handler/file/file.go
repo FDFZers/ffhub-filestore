@@ -23,21 +23,19 @@ func pathSlug(c *gin.Context) string {
 	return c.Param("slug")
 }
 
-func InitRoutes(api, internal *gin.RouterGroup) {
-	authedApi := api.Group("", middleware.RequireHMAC(pathSlug))
-	authedInternal := internal.Group("", middleware.RequireHMAC(pathSlug))
+func InitRoutes(internal *gin.RouterGroup) {
+	authed := internal.Group("", middleware.RequireHMAC(pathSlug))
 
-	authedApi.GET("/file/*slug", func(c *gin.Context) {
+	authed.GET("/file/*slug", func(c *gin.Context) {
 		serveFile(c, c.Param("slug"))
 	})
-	authedApi.GET("/info/*slug", func(c *gin.Context) {
+	authed.GET("/info/*slug", func(c *gin.Context) {
 		fileInfo(c, c.Param("slug"))
 	})
-
-	authedInternal.PUT("/info/update/*slug", updateFileHandler)
-	authedInternal.DELETE("/delete/*slug", deleteFileHandler)
-	authedInternal.PUT("/ban/*slug", banFileHandler)
-	authedInternal.DELETE("/ban/*slug", unbanFileHandler)
+	authed.DELETE("/file/*slug", deleteFileHandler)
+	authed.PATCH("/info/*slug", updateFileMetaHandler)
+	authed.POST("/ban/*slug", banFileHandler)
+	authed.DELETE("/ban/*slug", unbanFileHandler)
 }
 
 type fileInfoResponse struct {
@@ -46,8 +44,6 @@ type fileInfoResponse struct {
 }
 
 func fileInfo(c *gin.Context, slug string) {
-	c.Header("Cache-Control", "private, no-store")
-
 	meta, err := filemeta.GetFileMetaBySlug(c.Request.Context(), slug)
 	if err != nil {
 		err.AppendDetails("文件访问失败").Respond(c)
@@ -114,9 +110,13 @@ func serveFile(c *gin.Context, slug string) {
 		}
 	}(f)
 
+	disposition := "inline"
+	if download := c.Query("download"); download == "1" || download == "true" {
+		disposition = "attachment"
+	}
+
 	c.Header("Content-Type", meta.ContentType)
-	c.Header("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": meta.Filename}))
-	c.Header("Cache-Control", "private, no-store")
+	c.Header("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": meta.Filename}))
 
 	http.ServeContent(c.Writer, c.Request, meta.Filename, meta.UpdatedAt, f)
 }
