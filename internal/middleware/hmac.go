@@ -11,8 +11,25 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+const bearerPrefix = "Bearer "
+
+func BearerToken(c *gin.Context) (string, bool) {
+	auth := c.GetHeader("Authorization")
+	if len(auth) <= len(bearerPrefix) {
+		return "", false
+	}
+	token, ok := strings.CutPrefix(auth, bearerPrefix)
+	if !ok || token == "" {
+		return "", false
+	}
+	return token, true
+}
+
 func VerifyHMAC(c *gin.Context, slug string) *errs.Error {
-	token := strings.TrimSpace(c.Query("token"))
+	token, ok := BearerToken(c)
+	if !ok {
+		token = strings.TrimSpace(c.Query("token"))
+	}
 	if token == "" {
 		return errs.InvalidTokenError().AppendDetails("未提供令牌", "鉴权失败")
 	}
