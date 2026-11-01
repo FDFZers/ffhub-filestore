@@ -46,7 +46,7 @@ func storeFileHandler(c *gin.Context) {
 		return
 	}
 
-	if authErr := middleware.VerifyHMAC(c, req.Slug); authErr != nil {
+	if authErr := middleware.VerifyHMAC(c, req.Slug, model.TokenTypeUpload); authErr != nil {
 		authErr.Respond(c)
 		return
 	}

@@ -87,28 +87,40 @@ func main() {
 	}
 	slog.Info("Database migrations completed")
 
-	// 启动服务器
-	r, healthcheckR := gin.New(), gin.New()
-	r.Use(sloggin.New(logger))
+	// 公网服务
+	publicR := gin.New()
+	publicR.Use(sloggin.New(logger))
+	router.InitPublicRouter(publicR)
+
+	// 内网服务
+	internalR := gin.New()
+	internalR.Use(sloggin.New(logger))
+	_ = internalR.SetTrustedProxies(nil)
+	router.InitInternalRouter(internalR)
+
+	// Docker 健康检查
+	healthcheckR := gin.New()
+	_ = healthcheckR.SetTrustedProxies(nil)
+	router.InitHealthCheckRouter(healthcheckR)
 
 	if proxies := cfg.C.TrustedProxies; len(proxies) > 0 {
-		if err := r.SetTrustedProxies(proxies); err != nil {
+		if err := publicR.SetTrustedProxies(proxies); err != nil {
 			slog.Error("Error setting trusted proxies", "error", err)
 		}
 	} else {
-		if err := r.SetTrustedProxies(nil); err != nil {
+		if err := publicR.SetTrustedProxies(nil); err != nil {
 			slog.Error("Error setting trusted proxies", "error", err)
 		}
 	}
 
-	_ = healthcheckR.SetTrustedProxies(nil)
-
-	router.InitRouter(r)
-	router.InitHealthCheckRouter(healthcheckR)
-
-	srv := &http.Server{
+	publicSrv := &http.Server{
 		Addr:    ":11410",
-		Handler: r,
+		Handler: publicR,
+	}
+
+	internalSrv := &http.Server{
+		Addr:    ":11411",
+		Handler: internalR,
 	}
 
 	healthcheckSrv := &http.Server{
@@ -117,9 +129,17 @@ func main() {
 	}
 
 	go func() {
-		slog.Info("Starting server on port 11410")
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			slog.Error("Server startup failed", "error", err)
+		slog.Info("Starting public server on port 11410")
+		if err := publicSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("Public server startup failed", "error", err)
+			os.Exit(1)
+		}
+	}()
+
+	go func() {
+		slog.Info("Starting internal server on 11411")
+		if err := internalSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("Internal server startup failed", "error", err)
 			os.Exit(1)
 		}
 	}()
@@ -144,8 +164,11 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	if err := srv.Shutdown(ctx); err != nil {
-		slog.Error("Error shutting down server", "error", err)
+	if err := publicSrv.Shutdown(ctx); err != nil {
+		slog.Error("Error shutting down public server", "error", err)
+	}
+	if err := internalSrv.Shutdown(ctx); err != nil {
+		slog.Error("Error shutting down internal server", "error", err)
 	}
 	slog.Info("Server shutdown completed")
 

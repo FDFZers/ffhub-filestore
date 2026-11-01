@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"ffhub-filestore/internal/model"
 	"strings"
 	"time"
 
@@ -25,7 +26,7 @@ func BearerToken(c *gin.Context) (string, bool) {
 	return token, true
 }
 
-func VerifyHMAC(c *gin.Context, slug string) *errs.Error {
+func VerifyHMAC(c *gin.Context, slug string, tokenType model.TokenType) *errs.Error {
 	token, ok := BearerToken(c)
 	if !ok {
 		token = strings.TrimSpace(c.Query("token"))
@@ -33,15 +34,15 @@ func VerifyHMAC(c *gin.Context, slug string) *errs.Error {
 	if token == "" {
 		return errs.InvalidTokenError().AppendDetails("未提供令牌", "鉴权失败")
 	}
-	if !crypto.VerifySlugToken(cfg.C.HMACSecret, slug, token, time.Now(), cfg.C.HMACWindow) {
+	if !crypto.VerifySlugToken(cfg.C.HMACSecret, slug, tokenType, token, time.Now(), cfg.C.HMACWindow) {
 		return errs.InvalidTokenError().AppendDetails("令牌无效或已过期", "鉴权失败")
 	}
 	return nil
 }
 
-func RequireHMAC(getSlug func(*gin.Context) string) gin.HandlerFunc {
+func RequireHMAC(getSlug func(*gin.Context) string, tokenType model.TokenType) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if e := VerifyHMAC(c, getSlug(c)); e != nil {
+		if e := VerifyHMAC(c, getSlug(c), tokenType); e != nil {
 			e.Abort(c)
 			return
 		}

@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"ffhub-filestore/internal/model"
 	"strconv"
 	"strings"
 	"time"
@@ -14,9 +15,11 @@ const (
 	DefaultTokenWindow = 5 * time.Minute
 )
 
-func tokenMessage(slug string, timestamp int64) []byte {
-	msg := make([]byte, 0, len(slug)+1+20)
+func tokenMessage(slug string, tokenType model.TokenType, timestamp int64) []byte {
+	msg := make([]byte, 0, len(slug)+len(tokenType)+2+20)
 	msg = append(msg, slug...)
+	msg = append(msg, '\n')
+	msg = append(msg, tokenType...)
 	msg = append(msg, '\n')
 	msg = strconv.AppendInt(msg, timestamp, 10)
 	return msg
@@ -28,15 +31,15 @@ func sign(secret string, msg []byte) []byte {
 	return mac.Sum(nil)
 }
 
-func SignSlugToken(secret, slug string, timestamp int64) string {
-	return hex.EncodeToString(sign(secret, tokenMessage(slug, timestamp)))
+func SignSlugToken(secret, slug string, tokenType model.TokenType, timestamp int64) string {
+	return hex.EncodeToString(sign(secret, tokenMessage(slug, tokenType, timestamp)))
 }
 
-func BuildSlugToken(secret, slug string, timestamp int64) string {
-	return strconv.FormatInt(timestamp, 10) + TokenSeparator + SignSlugToken(secret, slug, timestamp)
+func BuildSlugToken(secret, slug string, tokenType model.TokenType, timestamp int64) string {
+	return strconv.FormatInt(timestamp, 10) + TokenSeparator + SignSlugToken(secret, slug, tokenType, timestamp)
 }
 
-func VerifySlugToken(secret, slug, token string, now time.Time, window time.Duration) bool {
+func VerifySlugToken(secret, slug string, tokenType model.TokenType, token string, now time.Time, window time.Duration) bool {
 	timestampPart, signature, found := strings.Cut(token, TokenSeparator)
 	if !found || timestampPart == "" || signature == "" {
 		return false
@@ -60,5 +63,5 @@ func VerifySlugToken(secret, slug, token string, now time.Time, window time.Dura
 		return false
 	}
 
-	return hmac.Equal(got, sign(secret, tokenMessage(slug, timestamp)))
+	return hmac.Equal(got, sign(secret, tokenMessage(slug, tokenType, timestamp)))
 }

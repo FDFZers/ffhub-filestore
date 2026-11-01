@@ -23,8 +23,8 @@ func pathSlug(c *gin.Context) string {
 	return c.Param("slug")
 }
 
-func InitRoutes(internal *gin.RouterGroup) {
-	authed := internal.Group("", middleware.RequireHMAC(pathSlug))
+func InitPublicRoutes(api *gin.RouterGroup) {
+	authed := api.Group("", middleware.RequireHMAC(pathSlug, model.TokenTypeDownload))
 
 	authed.GET("/file/*slug", func(c *gin.Context) {
 		serveFile(c, c.Param("slug"))
@@ -32,6 +32,11 @@ func InitRoutes(internal *gin.RouterGroup) {
 	authed.GET("/info/*slug", func(c *gin.Context) {
 		fileInfo(c, c.Param("slug"))
 	})
+}
+
+func InitInternalRoutes(internal *gin.RouterGroup) {
+	authed := internal.Group("", middleware.RequireHMAC(pathSlug, model.TokenTypeUpload))
+
 	authed.DELETE("/file/*slug", deleteFileHandler)
 	authed.PATCH("/info/*slug", updateFileMetaHandler)
 	authed.POST("/ban/*slug", banFileHandler)

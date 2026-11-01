@@ -1,3 +1,4 @@
+//go:generate go tool go-enum --names --values --marshal --sql
 package model
 
 import (
@@ -5,6 +6,9 @@ import (
 
 	"github.com/guregu/null/v6"
 )
+
+// ENUM(upload, download)
+type TokenType string
 
 type FileMetadata struct {
 	ID          int64      `json:"id"`
