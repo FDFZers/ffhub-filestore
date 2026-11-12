@@ -18,31 +18,39 @@ type Repo struct {
 
 var R *Repo
 
-func GetRedis[T any](
+func GetRedisFound[T any](
 	ctx context.Context,
 	key string,
-) (*T, *errs.Error) {
+) (*T, bool, *errs.Error) {
 	// 获取 Redis 缓存值
 	res, err := R.Get(ctx, key).Result()
 	if err == nil {
-		// 命中空值
+		// 命中空值标记
 		if res == RedisEmptyMark {
-			return nil, nil
+			return nil, true, nil
 		}
 		// 命中数据
 		var data T
 		if err := json.Unmarshal([]byte(res), &data); err == nil {
-			return &data, nil
+			return &data, true, nil
 		} else {
 			// 缓存数据损坏，返回解析错误
-			return nil, errs.CreateAndLogInternalError(err, "Failed to parse cached data").AppendDetails("Redis 缓存数据损坏")
+			return nil, false, errs.CreateAndLogInternalError(err, "Failed to parse cached data").AppendDetails("Redis 缓存数据损坏")
 		}
 	} else if !errors.Is(err, redis.Nil) {
 		// Redis 错误
-		return nil, errs.CreateAndLogInternalError(err, "Failed to get cached data").AppendDetails("Redis 错误")
+		return nil, false, errs.CreateAndLogInternalError(err, "Failed to get cached data").AppendDetails("Redis 错误")
 	}
 	// 缓存未命中
-	return nil, nil
+	return nil, false, nil
+}
+
+func GetRedis[T any](
+	ctx context.Context,
+	key string,
+) (*T, *errs.Error) {
+	data, _, err := GetRedisFound[T](ctx, key)
+	return data, err
 }
 
 func SetRedis[T any](
@@ -69,17 +77,16 @@ func GetCached[T any](
 	duration time.Duration,
 	queryFn func() (*T, error), // 缓存未命中时的回源查询函数
 ) (*T, *errs.Error) {
-	rData, rErr := GetRedis[T](ctx, key)
-	if rErr != nil {
-		return nil, rErr
-	}
-	if rData != nil {
+	rData, found, err := GetRedisFound[T](ctx, key)
+	if err != nil {
+		return nil, err
+	} else if found {
 		return rData, nil
 	}
 
 	// 数据为空，回源查询
-	data, err := queryFn()
-	if err == nil {
+	data, e := queryFn()
+	if e == nil {
 		// 查询成功，缓存数据，无论是否成功
 		if data == nil {
 			R.Set(ctx, key, RedisEmptyMark, duration)
@@ -87,9 +94,9 @@ func GetCached[T any](
 		}
 		SetRedis(ctx, key, data, duration)
 		return data, nil
-	} else if !errors.Is(err, pgx.ErrNoRows) {
+	} else if !errors.Is(e, pgx.ErrNoRows) {
 		// 数据库错误
-		return nil, errs.CreatePGError(err, item, "Failed to query database")
+		return nil, errs.CreatePGError(e, item, "Failed to query database")
 	}
 
 	// 数据库无数据，缓存空值标记，无论是否成功

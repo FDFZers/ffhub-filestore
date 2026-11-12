@@ -3,6 +3,7 @@ package cfg
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -16,6 +17,7 @@ type Config struct {
 	HMACWindow     time.Duration
 	TrustedProxies []string
 	SharedDir      string
+	UploadDir      string
 }
 
 func LoadConfig() error {
@@ -30,6 +32,7 @@ func LoadConfig() error {
 	}
 
 	cfg.SharedDir = env("SHARED_DIR", "./shared")
+	cfg.UploadDir = env("UPLOAD_DIR", filepath.Join(cfg.SharedDir, "uploads"))
 
 	if cfg.HMACSecret, err = requireEnv("HMAC_SECRET"); err != nil {
 		return err

@@ -59,7 +59,8 @@ func storeFileHandler(c *gin.Context) {
 		return
 	}
 
-	src, err := fileutils.SafeJoin(cfg.C.SharedDir, path.Clean(req.FilePath))
+	// 只允许读取 UploadDir
+	src, err := fileutils.ResolveUploadPath(cfg.C.UploadDir, req.FilePath)
 	if err != nil {
 		errs.BadRequestError().AppendDetails("无效的文件路径", "文件上传失败").Respond(c)
 		return

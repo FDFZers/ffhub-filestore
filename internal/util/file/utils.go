@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -194,4 +195,16 @@ func SafeJoin(base, rel string) (string, error) {
 		return "", errors.New("path escapes base directory")
 	}
 	return cleanJoined, nil
+}
+
+func ResolveUploadPath(uploadDir, filePath string) (string, error) {
+	if filePath == "" {
+		return "", errors.New("empty path")
+	}
+	cleaned := path.Clean(filePath)
+	rel := strings.TrimPrefix(cleaned, "uploads/")
+	if rel == "" || rel == "." {
+		return "", errors.New("empty file name")
+	}
+	return SafeJoin(uploadDir, rel)
 }
