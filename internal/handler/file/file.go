@@ -15,6 +15,7 @@ import (
 	"ffhub-filestore/internal/service/filemeta"
 	"ffhub-filestore/internal/service/storage"
 	fileutils "ffhub-filestore/internal/util/file"
+	"ffhub-filestore/internal/util/handling"
 
 	"github.com/gin-gonic/gin"
 )
@@ -26,21 +27,17 @@ func pathSlug(c *gin.Context) string {
 func InitPublicRoutes(api *gin.RouterGroup) {
 	authed := api.Group("", middleware.RequireHMAC(pathSlug, model.TokenTypeDownload))
 
-	authed.GET("/file/*slug", func(c *gin.Context) {
-		serveFile(c, c.Param("slug"))
-	})
-	authed.GET("/info/*slug", func(c *gin.Context) {
-		fileInfo(c, c.Param("slug"))
-	})
+	authed.GET("/file/*slug", handling.Wrap("文件访问失败", serveFile))
+	authed.GET("/info/*slug", handling.Wrap("文件访问失败", fileInfo))
 }
 
 func InitInternalRoutes(internal *gin.RouterGroup) {
 	authed := internal.Group("", middleware.RequireHMAC(pathSlug, model.TokenTypeUpload))
 
-	authed.DELETE("/file/*slug", deleteFileHandler)
-	authed.PATCH("/info/*slug", updateFileMetaHandler)
-	authed.POST("/ban/*slug", banFileHandler)
-	authed.DELETE("/ban/*slug", unbanFileHandler)
+	authed.DELETE("/file/*slug", handling.Wrap("文件删除失败", deleteFileHandler))
+	authed.PATCH("/info/*slug", handling.Wrap("文件数据修改失败", updateFileMetaHandler))
+	authed.POST("/ban/*slug", handling.Wrap("文件封禁失败", banFileHandler))
+	authed.DELETE("/ban/*slug", handling.Wrap("文件解封失败", unbanFileHandler))
 }
 
 type fileInfoResponse struct {
@@ -48,66 +45,58 @@ type fileInfoResponse struct {
 	Ban *model.FileBan `json:"ban"`
 }
 
-func fileInfo(c *gin.Context, slug string) {
-	meta, err := filemeta.GetFileMetaBySlug(c.Request.Context(), slug)
+func fileInfo(c *gin.Context) *errs.Error {
+	meta, err := filemeta.GetFileMetaBySlug(c.Request.Context(), pathSlug(c))
 	if err != nil {
-		err.AppendDetails("文件访问失败").Respond(c)
-		return
+		return err
 	}
 
 	ban, banErr := fileban.GetActiveBan(c.Request.Context(), meta.ID)
 	if banErr != nil {
-		banErr.AppendDetails("文件访问失败").Respond(c)
-		return
+		return banErr
 	}
 
 	exists, statErr := fileutils.BlobExists(meta.SHA512)
 	if statErr != nil {
-		errs.CreateAndLogInternalError(statErr, "Failed to stat blob", "sha512", meta.SHA512).
-			AppendDetails("文件读取失败", "文件访问失败").Respond(c)
-		return
+		return errs.CreateAndLogInternalError(statErr, "Failed to stat blob", "sha512", meta.SHA512).
+			AppendDetails("文件读取失败")
 	}
 	if !exists {
 		removeMissingFileMeta(c, meta)
-		errs.NotFoundError().AppendDetails("文件不存在", "文件访问失败").Respond(c)
-		return
+		return errs.NotFoundError().AppendDetails("文件不存在")
 	}
 
 	c.JSON(http.StatusOK, fileInfoResponse{FileMetadata: meta, Ban: ban})
+	return nil
 }
 
-func serveFile(c *gin.Context, slug string) {
+func serveFile(c *gin.Context) *errs.Error {
+	slug := pathSlug(c)
 	meta, err := filemeta.GetFileMetaBySlug(c.Request.Context(), slug)
 	if err != nil {
-		err.AppendDetails("文件访问失败").Respond(c)
-		return
+		return err
 	}
 
 	ban, banErr := fileban.GetActiveBan(c.Request.Context(), meta.ID)
 	if banErr != nil {
-		banErr.AppendDetails("文件访问失败").Respond(c)
-		return
+		return banErr
 	}
 	if ban != nil {
 		details := []string{"文件已被封禁"}
 		if ban.Comment != "" {
 			details = append(details, ban.Comment)
 		}
-		details = append(details, "文件访问失败")
-		errs.ForbiddenError().AppendDetails(details...).Respond(c)
-		return
+		return errs.ForbiddenError().AppendDetails(details...).Seal()
 	}
 
 	f, openErr := os.Open(storage.FilePath(meta.SHA512))
 	if openErr != nil {
 		if errors.Is(openErr, fs.ErrNotExist) {
 			removeMissingFileMeta(c, meta)
-			errs.NotFoundError().AppendDetails("文件不存在", "文件访问失败").Respond(c)
-			return
+			return errs.NotFoundError().AppendDetails("文件不存在")
 		}
-		errs.CreateAndLogInternalError(openErr, "Failed to open blob", "sha512", meta.SHA512).
-			AppendDetails("文件读取失败", "文件访问失败").Respond(c)
-		return
+		return errs.CreateAndLogInternalError(openErr, "Failed to open blob", "sha512", meta.SHA512).
+			AppendDetails("文件读取失败")
 	}
 	defer func(f *os.File) {
 		if err := f.Close(); err != nil {
@@ -124,6 +113,7 @@ func serveFile(c *gin.Context, slug string) {
 	c.Header("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": meta.Filename}))
 
 	http.ServeContent(c.Writer, c.Request, meta.Filename, meta.UpdatedAt, f)
+	return nil
 }
 
 func removeMissingFileMeta(c *gin.Context, meta *model.FileMetadata) {

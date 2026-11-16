@@ -1,6 +1,6 @@
 # FFHub File Store
 
-![Go](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)
+![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Pipeline](https://ci.fdfz.top/api/badges/2/status.svg)
 

@@ -5,10 +5,12 @@ import (
 	"strings"
 	"time"
 
+	"ffhub-filestore/internal/db"
 	"ffhub-filestore/internal/errs"
 	"ffhub-filestore/internal/model"
 	"ffhub-filestore/internal/service/fileban"
 	"ffhub-filestore/internal/service/filemeta"
+	"ffhub-filestore/internal/util/handling"
 
 	"github.com/gin-gonic/gin"
 	"github.com/guregu/null/v6"
@@ -20,24 +22,21 @@ type banFileReq struct {
 	BannedAt null.Time  `json:"banned_at"`
 }
 
-func banFileHandler(c *gin.Context) {
+func banFileHandler(c *gin.Context) *errs.Error {
 	slug := pathSlug(c)
 	if !strings.HasPrefix(slug, "/") {
-		errs.BadRequestError().AppendDetails("无效的 Slug", "文件封禁失败").Respond(c)
-		return
+		return errs.BadRequestError().AppendDetails("无效的 Slug")
 	}
 
 	var req banFileReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		errs.BadRequestError().AppendDetails("请求解析失败", "文件封禁失败").Respond(c)
-		return
+	if err := handling.BindJSON(c, &req); err != nil {
+		return err
 	}
 
 	ctx := c.Request.Context()
 	meta, err := filemeta.GetFileMetaBySlug(ctx, slug)
 	if err != nil {
-		err.AppendDetails("文件封禁失败").Respond(c)
-		return
+		return err
 	}
 
 	bannedAt := time.Now()
@@ -51,40 +50,37 @@ func banFileHandler(c *gin.Context) {
 		Comment:  req.Comment,
 		BannedAt: bannedAt,
 	}
-	if err := fileban.Ban(ctx, ban); err != nil {
-		err.AppendDetails("文件封禁失败").Respond(c)
-		return
+	if err := fileban.Ban(ctx, db.R, ban); err != nil {
+		return err
 	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"banned": true,
 		"ban":    ban,
 	})
+	return nil
 }
 
-func unbanFileHandler(c *gin.Context) {
+func unbanFileHandler(c *gin.Context) *errs.Error {
 	slug := pathSlug(c)
 	if !strings.HasPrefix(slug, "/") {
-		errs.BadRequestError().AppendDetails("无效的 Slug", "文件解封失败").Respond(c)
-		return
+		return errs.BadRequestError().AppendDetails("无效的 Slug")
 	}
 
 	ctx := c.Request.Context()
 	meta, err := filemeta.GetFileMetaBySlug(ctx, slug)
 	if err != nil {
-		err.AppendDetails("文件解封失败").Respond(c)
-		return
+		return err
 	}
 
 	unbanned, err := fileban.Unban(ctx, meta.ID)
 	if err != nil {
-		err.AppendDetails("文件解封失败").Respond(c)
-		return
+		return err
 	}
 	if !unbanned {
-		errs.NotFoundError().AppendDetails("文件未被封禁", "文件解封失败").Respond(c)
-		return
+		return errs.NotFoundError().AppendDetails("文件未被封禁")
 	}
 
 	c.JSON(http.StatusOK, gin.H{"banned": false})
+	return nil
 }

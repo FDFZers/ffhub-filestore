@@ -2,7 +2,7 @@ package file
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/v2"
 	"mime"
 	"net/http"
 	"strings"
@@ -10,6 +10,7 @@ import (
 	"ffhub-filestore/internal/errs"
 	"ffhub-filestore/internal/service/filemeta"
 	fileutils "ffhub-filestore/internal/util/file"
+	"ffhub-filestore/internal/util/handling"
 
 	"github.com/gin-gonic/gin"
 	"github.com/guregu/null/v6"
@@ -44,82 +45,67 @@ type updateFileReq struct {
 	AppID       Optional[int64]  `json:"app_id"`
 }
 
-func updateFileMetaHandler(c *gin.Context) {
+func updateFileMetaHandler(c *gin.Context) *errs.Error {
 	slug := pathSlug(c)
 	if !strings.HasPrefix(slug, "/") {
-		errs.BadRequestError().AppendDetails("无效的 Slug", "文件数据修改失败").Respond(c)
-		return
+		return errs.BadRequestError().AppendDetails("无效的 Slug")
 	}
 
 	var req updateFileReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		errs.BadRequestError().AppendDetails("请求解析失败", "文件数据修改失败").Respond(c)
-		return
+	if err := handling.BindJSON(c, &req); err != nil {
+		return err
 	}
 
 	ctx := c.Request.Context()
 	meta, err := filemeta.GetFileMetaBySlug(ctx, slug)
 	if err != nil {
-		err.AppendDetails("文件数据修改失败").Respond(c)
-		return
-	}
-
-	fail := func(e *errs.Error) {
-		e.AppendDetails("文件数据修改失败").Respond(c)
+		return err
 	}
 
 	oldSHA512 := meta.SHA512
 
 	if req.NewSlug.Present {
 		if req.NewSlug.Null || !strings.HasPrefix(req.NewSlug.Value, "/") {
-			fail(errs.BadRequestError().AppendDetails("无效的新 Slug"))
-			return
+			return errs.BadRequestError().AppendDetails("无效的新 Slug")
 		}
 		meta.Slug = req.NewSlug.Value
 	}
 
 	if req.Filename.Present {
 		if req.Filename.Null {
-			fail(errs.BadRequestError().AppendDetails("无效的文件名"))
-			return
+			return errs.BadRequestError().AppendDetails("无效的文件名")
 		}
 		meta.Filename = req.Filename.Value
 	}
 
 	if req.Description.Present {
 		if req.Description.Null {
-			fail(errs.BadRequestError().AppendDetails("无效的文件描述"))
-			return
+			return errs.BadRequestError().AppendDetails("无效的文件描述")
 		}
 		meta.Description = req.Description.Value
 	}
 
 	if req.ContentType.Present {
 		if req.ContentType.Null {
-			fail(errs.BadRequestError().AppendDetails("无效的内容类型"))
-			return
+			return errs.BadRequestError().AppendDetails("无效的内容类型")
 		}
 		if _, _, parseErr := mime.ParseMediaType(req.ContentType.Value); parseErr != nil {
-			fail(errs.BadRequestError().AppendDetails("无效的内容类型"))
-			return
+			return errs.BadRequestError().AppendDetails("无效的内容类型")
 		}
 		meta.ContentType = req.ContentType.Value
 	}
 
 	if req.SHA512.Present {
 		if req.SHA512.Null || !fileutils.ValidSHA512(req.SHA512.Value) {
-			fail(errs.BadRequestError().AppendDetails("无效的 SHA512"))
-			return
+			return errs.BadRequestError().AppendDetails("无效的 SHA512")
 		}
 		exists, statErr := fileutils.BlobExists(req.SHA512.Value)
 		if statErr != nil {
-			errs.CreateAndLogInternalError(statErr, "Failed to stat blob", "sha512", req.SHA512.Value).
-				AppendDetails("文件数据修改失败").Respond(c)
-			return
+			return errs.CreateAndLogInternalError(statErr, "Failed to stat blob", "sha512", req.SHA512.Value).
+				AppendDetails("文件读取失败")
 		}
 		if !exists {
-			fail(errs.NotFoundError().AppendDetails("目标文件不存在"))
-			return
+			return errs.NotFoundError().AppendDetails("目标文件不存在")
 		}
 		meta.SHA512 = req.SHA512.Value
 	}
@@ -141,8 +127,7 @@ func updateFileMetaHandler(c *gin.Context) {
 	}
 
 	if err := filemeta.UpdateFileMeta(ctx, meta); err != nil {
-		err.AppendDetails("文件数据修改失败").Respond(c)
-		return
+		return err
 	}
 
 	if oldSHA512 != meta.SHA512 {
@@ -150,28 +135,27 @@ func updateFileMetaHandler(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, meta)
+	return nil
 }
 
-func deleteFileHandler(c *gin.Context) {
+func deleteFileHandler(c *gin.Context) *errs.Error {
 	slug := pathSlug(c)
 	if !strings.HasPrefix(slug, "/") {
-		errs.BadRequestError().AppendDetails("无效的 Slug", "文件删除失败").Respond(c)
-		return
+		return errs.BadRequestError().AppendDetails("无效的 Slug")
 	}
 
 	ctx := c.Request.Context()
 	meta, err := filemeta.GetFileMetaBySlug(ctx, slug)
 	if err != nil {
-		err.AppendDetails("文件删除失败").Respond(c)
-		return
+		return err
 	}
 
 	if err := filemeta.DeleteFileMeta(ctx, meta.ID); err != nil {
-		err.AppendDetails("文件删除失败").Respond(c)
-		return
+		return err
 	}
 
 	fileutils.RemoveOrphanBlob(meta.SHA512)
 
-	c.JSON(http.StatusOK, gin.H{})
+	handling.RespondOK(c)
+	return nil
 }

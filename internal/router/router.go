@@ -5,6 +5,7 @@ import (
 	"ffhub-filestore/internal/handler/healthcheck"
 	"ffhub-filestore/internal/handler/misc"
 	"ffhub-filestore/internal/handler/upload"
+	"ffhub-filestore/internal/middleware"
 	"time"
 
 	"github.com/gin-contrib/cors"
@@ -19,13 +20,13 @@ func InitPublicRouter(r *gin.Engine) {
 		MaxAge:          12 * time.Hour,
 	}))
 
-	api := r.Group("/api/v1")
+	api := r.Group("/api/v1", middleware.DefaultLimitSize())
 	misc.InitPublicRoutes(api)
 	file.InitPublicRoutes(api)
 }
 
 func InitInternalRouter(r *gin.Engine) {
-	internal := r.Group("/api/internal")
+	internal := r.Group("/api/internal", middleware.DefaultLimitSize())
 	upload.InitRoutes(internal)
 	file.InitInternalRoutes(internal)
 }

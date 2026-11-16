@@ -38,15 +38,17 @@ func check(ctx context.Context) HealthStatus {
 
 	allUp := true
 
+	repo := db.R
+
 	// PostgreSQL
 	wg.Go(func() {
 		start := time.Now()
 		check := Check{}
 
-		if db.R.PDB == nil {
+		if repo == nil || repo.PDB == nil {
 			check = Check{Status: "DOWN", Message: "postgres connection is nil"}
 		} else {
-			err := db.R.PDB.Ping(ctx)
+			err := repo.PDB.Ping(ctx)
 			dur := time.Since(start)
 			check.Duration = dur.String()
 			if err != nil {
@@ -70,10 +72,10 @@ func check(ctx context.Context) HealthStatus {
 		start := time.Now()
 		check := Check{}
 
-		if db.R.RDB == nil {
+		if repo == nil || repo.RDB == nil {
 			check = Check{Status: "DOWN", Message: "redis client is nil"}
 		} else {
-			err := db.R.RDB.Ping(ctx).Err()
+			err := repo.RDB.Ping(ctx).Err()
 			dur := time.Since(start)
 			check.Duration = dur.String()
 			if err != nil {

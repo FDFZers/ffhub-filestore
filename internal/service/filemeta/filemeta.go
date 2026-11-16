@@ -35,7 +35,7 @@ RETURNING id, created_at, updated_at
 `
 
 func CreateFileMeta(ctx context.Context, f *model.FileMetadata) *errs.Error {
-	err := db.R.Pool.QueryRow(ctx, createFileMetaSQL,
+	err := db.R.QueryRow(ctx, createFileMetaSQL,
 		f.Slug, f.SHA512, f.Filename, f.Description, f.ContentType, f.UserID, f.AppID,
 	).Scan(&f.ID, &f.CreatedAt, &f.UpdatedAt)
 	if err != nil {
@@ -66,7 +66,7 @@ func GetFileMetaByID(ctx context.Context, id int64) (*model.FileMetadata, *errs.
 		FileMetaCacheDuration,
 		func() (*model.FileMetadata, error) {
 			var f model.FileMetadata
-			if err := db.R.Pool.QueryRow(ctx, getFileMetaByIDSQL, id).Scan(
+			if err := db.R.QueryRow(ctx, getFileMetaByIDSQL, id).Scan(
 				&f.ID, &f.UserID, &f.AppID, &f.Slug, &f.SHA512, &f.Filename,
 				&f.Description, &f.ContentType, &f.CreatedAt, &f.UpdatedAt,
 			); err != nil {
@@ -98,7 +98,7 @@ func GetFileMetaBySlug(ctx context.Context, slug string) (*model.FileMetadata, *
 		FileMetaCacheDuration,
 		func() (*int64, error) {
 			var id int64
-			err := db.R.Pool.QueryRow(ctx, getFileMetaIDBySlugSQL, slug).Scan(&id)
+			err := db.R.QueryRow(ctx, getFileMetaIDBySlugSQL, slug).Scan(&id)
 			if err != nil {
 				return nil, err
 			}
@@ -149,7 +149,7 @@ func UpdateFileMeta(ctx context.Context, f *model.FileMetadata) *errs.Error {
 		return errs.NotFoundError().AppendDetails("文件不存在", "文件元数据更新失败")
 	}
 
-	if err := db.R.Pool.QueryRow(ctx, updateFileMetaSQL,
+	if err := db.R.QueryRow(ctx, updateFileMetaSQL,
 		f.ID, f.Slug, f.SHA512, f.Filename, f.Description, f.ContentType, f.UserID, f.AppID,
 	).Scan(&f.CreatedAt, &f.UpdatedAt); err != nil {
 		return errs.CreatePGError(err, "文件元数据", "Failed to update file meta").AppendDetails("文件元数据更新失败")
@@ -193,11 +193,11 @@ func UpsertFileMetaBySlug(ctx context.Context, f *model.FileMetadata) (string, *
 	}
 
 	var oldSHA512 string
-	if err := db.R.Pool.QueryRow(ctx, getFileMetaSHA512BySlugSQL, f.Slug).Scan(&oldSHA512); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if err := db.R.QueryRow(ctx, getFileMetaSHA512BySlugSQL, f.Slug).Scan(&oldSHA512); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return "", errs.CreatePGError(err, "文件元数据", "Failed to query old file meta").AppendDetails("文件元数据设置失败")
 	}
 
-	if err := db.R.Pool.QueryRow(ctx, upsertFileMetaBySlugSQL,
+	if err := db.R.QueryRow(ctx, upsertFileMetaBySlugSQL,
 		f.Slug, f.SHA512, f.Filename, f.Description, f.ContentType, f.UserID, f.AppID,
 	).Scan(&f.ID, &f.CreatedAt, &f.UpdatedAt); err != nil {
 		return "", errs.CreatePGError(err, "文件元数据", "Failed to upsert file meta by slug").AppendDetails("文件元数据设置失败")
@@ -245,7 +245,7 @@ SELECT EXISTS(SELECT 1 FROM file_metas WHERE sha512 = $1)
 
 func CheckSHA512Exists(ctx context.Context, sha512 string) (bool, *errs.Error) {
 	var exists bool
-	if err := db.R.Pool.QueryRow(ctx, checkSHA512ExistsSQL, sha512).Scan(&exists); err != nil {
+	if err := db.R.QueryRow(ctx, checkSHA512ExistsSQL, sha512).Scan(&exists); err != nil {
 		return false, errs.CreatePGError(err, "文件元数据", "Failed to check SHA512 existence").AppendDetails("SHA512 存在性检查失败")
 	}
 	return exists, nil

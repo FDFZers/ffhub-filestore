@@ -33,7 +33,7 @@ func GetActiveBan(ctx context.Context, fileID int64) (*model.FileBan, *errs.Erro
 		FileBanCacheDuration,
 		func() (*model.FileBan, error) {
 			var b model.FileBan
-			if err := db.R.Pool.QueryRow(ctx, getActiveBanSQL, fileID).Scan(
+			if err := db.R.QueryRow(ctx, getActiveBanSQL, fileID).Scan(
 				&b.ID, &b.FileID, &b.UserID, &b.Comment, &b.BannedAt,
 			); err != nil {
 				return nil, err
@@ -63,12 +63,13 @@ VALUES ($1, $2, $3, $4)
 RETURNING id, banned_at
 `
 
-func Ban(ctx context.Context, b *model.FileBan) *errs.Error {
+// Ban 在当前生效封禁之上写入新封禁记录；调用方通过 dh 传入连接或事务句柄。
+func Ban(ctx context.Context, dh db.Handle, b *model.FileBan) *errs.Error {
 	if b.BannedAt.IsZero() {
 		b.BannedAt = time.Now()
 	}
 
-	tx, err := db.R.Pool.Begin(ctx)
+	tx, err := dh.Begin(ctx)
 	if err != nil {
 		return errs.CreatePGError(err, "文件封禁信息", "Failed to begin ban transaction").AppendDetails("文件封禁失败")
 	}
@@ -103,7 +104,7 @@ WHERE file_id = $1 AND deleted_at IS NULL
 `
 
 func Unban(ctx context.Context, fileID int64) (bool, *errs.Error) {
-	tag, err := db.R.Pool.Exec(ctx, unbanSQL, fileID)
+	tag, err := db.R.Exec(ctx, unbanSQL, fileID)
 	if err != nil {
 		return false, errs.CreatePGError(err, "文件封禁信息", "Failed to unban file").AppendDetails("文件解封失败")
 	}
