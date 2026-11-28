@@ -64,6 +64,10 @@ func updateFileMetaHandler(c *gin.Context) *errs.Error {
 
 	oldSHA512 := meta.SHA512
 
+	// restoreOrphanRemoval 用于恢复 req.SHA512 之前被取回的延迟删除计划：
+	// 本次更新没有真正引用该 blob 时调用，避免它变成无人清理的孤儿。
+	restoreOrphanRemoval := func() {}
+
 	if req.NewSlug.Present {
 		if req.NewSlug.Null || !strings.HasPrefix(req.NewSlug.Value, "/") {
 			return errs.BadRequestError().AppendDetails("无效的新 Slug")
@@ -99,12 +103,20 @@ func updateFileMetaHandler(c *gin.Context) *errs.Error {
 		if req.SHA512.Null || !fileutils.ValidSHA512(req.SHA512.Value) {
 			return errs.BadRequestError().AppendDetails("无效的 SHA512")
 		}
+		// 目标 blob 可能正处于延迟删除宽限期内：先取回，避免更新提交前被删除。
+		if fileutils.CancelOrphanBlobRemoval(req.SHA512.Value) {
+			restoreOrphanRemoval = func() {
+				fileutils.ScheduleOrphanBlobRemoval(req.SHA512.Value)
+			}
+		}
 		exists, statErr := fileutils.BlobExists(req.SHA512.Value)
 		if statErr != nil {
+			restoreOrphanRemoval()
 			return errs.CreateAndLogInternalError(statErr, "Failed to stat blob", "sha512", req.SHA512.Value).
 				AppendDetails("文件读取失败")
 		}
 		if !exists {
+			restoreOrphanRemoval()
 			return errs.NotFoundError().AppendDetails("目标文件不存在")
 		}
 		meta.SHA512 = req.SHA512.Value
@@ -127,11 +139,12 @@ func updateFileMetaHandler(c *gin.Context) *errs.Error {
 	}
 
 	if err := filemeta.UpdateFileMeta(ctx, meta); err != nil {
+		restoreOrphanRemoval()
 		return err
 	}
 
 	if oldSHA512 != meta.SHA512 {
-		fileutils.RemoveOrphanBlob(oldSHA512)
+		fileutils.ScheduleOrphanBlobRemoval(oldSHA512)
 	}
 
 	c.JSON(http.StatusOK, meta)
@@ -154,7 +167,7 @@ func deleteFileHandler(c *gin.Context) *errs.Error {
 		return err
 	}
 
-	fileutils.RemoveOrphanBlob(meta.SHA512)
+	fileutils.ScheduleOrphanBlobRemoval(meta.SHA512)
 
 	handling.RespondOK(c)
 	return nil

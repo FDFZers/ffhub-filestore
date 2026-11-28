@@ -1,6 +1,7 @@
 package upload
 
 import (
+	"context"
 	"errors"
 	"ffhub-filestore/internal/cfg"
 	"ffhub-filestore/internal/errs"
@@ -23,6 +24,7 @@ func InitRoutes(internal *gin.RouterGroup) {
 	internal.POST("/upload/store", handling.Wrap("文件上传失败", storeFileHandler))
 }
 
+// storeFileReq 有两种模式：带 file_path 时从共享卷读取文件，否则仅凭 sha512 复用已有 blob。
 type storeFileReq struct {
 	Slug         string      `json:"slug"`
 	FilePath     string      `json:"file_path"`
@@ -34,6 +36,7 @@ type storeFileReq struct {
 	ShouldCopy   bool        `json:"should_copy"`
 	UserID       null.Int64  `json:"user_id"`
 	AppID        null.Int64  `json:"app_id"`
+	MaxBytes     int64       `json:"max_bytes"` // 复用模式下允许的最大 blob 大小，0 表示不限制
 }
 
 func storeFileHandler(c *gin.Context) *errs.Error {
@@ -49,7 +52,7 @@ func storeFileHandler(c *gin.Context) *errs.Error {
 		return authErr
 	}
 	if strings.TrimSpace(req.FilePath) == "" {
-		return errs.BadRequestError().AppendDetails("无效的文件路径")
+		return storeExistingBlob(c, &req)
 	}
 	if req.SHA512.Valid && !fileutils.ValidSHA512(req.SHA512.String) {
 		return errs.BadRequestError().AppendDetails("无效的SHA512")
@@ -96,12 +99,15 @@ func storeFileHandler(c *gin.Context) *errs.Error {
 		fileName = path.Base(src)
 	}
 
-	exists, sErr := filemeta.CheckSHA512Exists(c.Request.Context(), sha512)
+	referenced, sErr := filemeta.CheckSHA512Exists(c.Request.Context(), sha512)
 	if sErr != nil {
 		return sErr
 	}
 
-	if !exists {
+	// 处于延迟删除宽限期内的 blob 仍在磁盘上：取消删除计划并直接复用，省去一次完整写入。
+	reused := fileutils.CancelOrphanBlobRemoval(sha512)
+
+	if !referenced && !reused {
 		dst := storage.FilePath(sha512)
 		if err := os.MkdirAll(path.Dir(dst), 0o755); err != nil {
 			return errs.CreateAndLogInternalError(err, "Failed to create directory").AppendDetails("目录创建失败")
@@ -127,20 +133,90 @@ func storeFileHandler(c *gin.Context) *errs.Error {
 		AppID:       req.AppID,
 	}
 
-	if req.ShouldUpsert {
-		oldSHA512, creationErr := filemeta.UpsertFileMetaBySlug(c.Request.Context(), meta)
-		if creationErr != nil {
-			fileutils.RemoveOrphanBlob(sha512)
-			return creationErr
-		}
-		fileutils.RemoveOrphanBlob(oldSHA512)
-	} else {
-		if creationErr := filemeta.CreateFileMeta(c.Request.Context(), meta); creationErr != nil {
-			fileutils.RemoveOrphanBlob(sha512)
-			return creationErr
-		}
+	if creationErr := saveFileMeta(c.Request.Context(), meta, req.ShouldUpsert); creationErr != nil {
+		return creationErr
 	}
 
 	handling.RespondOK(c)
+	return nil
+}
+
+// storeExistingBlob 只凭 SHA-512 复用已在存储中的 blob，不读取共享卷文件。
+// blob 不存在时返回 404 blob_missing，由调用方上传文件后改走带 file_path 的模式。
+func storeExistingBlob(c *gin.Context, req *storeFileReq) *errs.Error {
+	if !req.SHA512.Valid || !fileutils.ValidSHA512(req.SHA512.String) {
+		return errs.BadRequestError().AppendDetails("无效的SHA512")
+	}
+
+	size, ok, statErr := fileutils.ReusableBlob(req.SHA512.String)
+	if statErr != nil {
+		return errs.CreateAndLogInternalError(statErr, "Failed to stat blob", "sha512", req.SHA512.String).
+			AppendDetails("文件读取失败")
+	}
+	if !ok {
+		return errs.BlobMissingError().AppendDetails("目标文件不存在，需要上传").Seal()
+	}
+	if req.MaxBytes > 0 && size > req.MaxBytes {
+		// 复用失败，把取回的删除计划放回去，避免 blob 无人清理。
+		fileutils.ScheduleOrphanBlobRemoval(req.SHA512.String)
+		return errs.BlobTooLargeError().AppendDetails("文件大小超出限制").Seal()
+	}
+
+	blobPath := storage.FilePath(req.SHA512.String)
+	detected, err := fileutils.DetectContentType(blobPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return errs.BlobMissingError().AppendDetails("目标文件不存在，需要上传").Seal()
+		}
+		fileutils.ScheduleOrphanBlobRemoval(req.SHA512.String)
+		return errs.CreateAndLogInternalError(err, "Failed to detect content type").AppendDetails("内容类型检测失败")
+	}
+	if !req.ContentType.Valid {
+		req.ContentType = null.StringFrom(detected)
+	} else if req.ContentType.String != detected {
+		// 复用路径没有上传的字节可供调用方嗅探，这里按 blob 实际内容复核声明的类型。
+		fileutils.ScheduleOrphanBlobRemoval(req.SHA512.String)
+		return errs.UnsupportedMediaTypeError().AppendDetails("文件内容与声明的类型不一致").Seal()
+	}
+
+	fileName := req.FileName
+	if fileName == "" {
+		fileName = path.Base(req.Slug)
+	}
+
+	meta := &model.FileMetadata{
+		Slug:        req.Slug,
+		SHA512:      req.SHA512.String,
+		Filename:    fileName,
+		Description: req.Description,
+		ContentType: req.ContentType.String,
+		UserID:      req.UserID,
+		AppID:       req.AppID,
+	}
+
+	if creationErr := saveFileMeta(c.Request.Context(), meta, req.ShouldUpsert); creationErr != nil {
+		return creationErr
+	}
+
+	handling.RespondOK(c)
+	return nil
+}
+
+// saveFileMeta 写入文件元数据，并在失败/换绑时维护 blob 的延迟删除计划。
+func saveFileMeta(ctx context.Context, meta *model.FileMetadata, shouldUpsert bool) *errs.Error {
+	if shouldUpsert {
+		oldSHA512, creationErr := filemeta.UpsertFileMetaBySlug(ctx, meta)
+		if creationErr != nil {
+			fileutils.ScheduleOrphanBlobRemoval(meta.SHA512)
+			return creationErr
+		}
+		fileutils.ScheduleOrphanBlobRemoval(oldSHA512)
+		return nil
+	}
+
+	if creationErr := filemeta.CreateFileMeta(ctx, meta); creationErr != nil {
+		fileutils.ScheduleOrphanBlobRemoval(meta.SHA512)
+		return creationErr
+	}
 	return nil
 }

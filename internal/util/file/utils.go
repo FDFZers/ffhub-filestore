@@ -1,11 +1,9 @@
 package fileutils
 
 import (
-	"context"
 	"crypto/sha512"
 	"encoding/hex"
 	"errors"
-	"ffhub-filestore/internal/service/filemeta"
 	"ffhub-filestore/internal/service/storage"
 	"fmt"
 	"io"
@@ -16,7 +14,6 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 const sha512Size = sha512.Size
@@ -147,29 +144,6 @@ func BlobExists(sha512 string) (bool, error) {
 		return false, err
 	}
 	return true, nil
-}
-
-func RemoveOrphanBlob(sha512 string) {
-	if !ValidSHA512(sha512) {
-		return
-	}
-	path := storage.FilePath(sha512)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	referenced, err := filemeta.CheckSHA512Exists(ctx, sha512)
-	if err != nil {
-		slog.Warn("Failed to check blob reference", "error", err, "sha512", sha512)
-		return
-	}
-	if referenced {
-		return
-	}
-
-	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		slog.Warn("Failed to remove orphan blob", "error", err, "sha512", sha512)
-	}
 }
 
 func SafeJoin(base, rel string) (string, error) {

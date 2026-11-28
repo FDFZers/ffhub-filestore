@@ -119,6 +119,16 @@ func NotFoundError() *Error {
 	return CreateError(http.StatusNotFound, "not_found")
 }
 
+// BlobMissingError 返回 400 blob_missing，表示按 SHA-512 找不到可复用的文件内容。
+func BlobMissingError() *Error {
+	return CreateError(http.StatusBadRequest, "blob_missing")
+}
+
+// BlobTooLargeError 返回 413 blob_too_large，表示可复用的文件内容超出调用方允许的大小。
+func BlobTooLargeError() *Error {
+	return CreateError(http.StatusRequestEntityTooLarge, "blob_too_large")
+}
+
 // ConflictError 返回 409 conflict，表示唯一约束或状态冲突。
 func ConflictError() *Error {
 	return CreateError(http.StatusConflict, "conflict")
