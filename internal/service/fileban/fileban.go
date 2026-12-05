@@ -2,11 +2,12 @@ package fileban
 
 import (
 	"context"
-	"ffhub-filestore/internal/db"
-	"ffhub-filestore/internal/errs"
-	"ffhub-filestore/internal/model"
 	"fmt"
 	"time"
+
+	"ffhub-filestore/internal/errs"
+	"ffhub-filestore/internal/model"
+	"ffhub-filestore/internal/platform/db"
 )
 
 const FileBanCacheDuration = 5 * time.Minute

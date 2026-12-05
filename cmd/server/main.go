@@ -3,10 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"ffhub-filestore/internal/cfg"
-	"ffhub-filestore/internal/db"
-	"ffhub-filestore/internal/router"
-	"ffhub-filestore/internal/service/storage"
 	"log/slog"
 	"net/http"
 	"os"
@@ -18,6 +14,12 @@ import (
 	"github.com/joho/godotenv"
 	"github.com/lmittmann/tint"
 	sloggin "github.com/samber/slog-gin"
+
+	"ffhub-filestore/internal/api/router"
+	"ffhub-filestore/internal/platform/cfg"
+	"ffhub-filestore/internal/platform/db"
+	"ffhub-filestore/internal/platform/storage"
+	"ffhub-filestore/internal/service/studentid"
 )
 
 func main() {
@@ -54,9 +56,16 @@ func main() {
 		os.Exit(1)
 	}
 
+	// 初始化 student-id 客户端（JWKS/claims 在首次使用时拉取）。
+	studentid.Init()
+
 	// 初始化存储目录
 	if err := storage.EnsureDir(); err != nil {
 		slog.Error("Error initializing storage directory", "error", err)
+		os.Exit(1)
+	}
+	if err := storage.EnsureUploadDir(); err != nil {
+		slog.Error("Error initializing upload directory", "error", err)
 		os.Exit(1)
 	}
 
@@ -107,9 +116,15 @@ func main() {
 		if err := publicR.SetTrustedProxies(proxies); err != nil {
 			slog.Error("Error setting trusted proxies", "error", err)
 		}
+		if err := internalR.SetTrustedProxies(proxies); err != nil {
+			slog.Error("Error setting internal trusted proxies", "error", err)
+		}
 	} else {
 		if err := publicR.SetTrustedProxies(nil); err != nil {
 			slog.Error("Error setting trusted proxies", "error", err)
+		}
+		if err := internalR.SetTrustedProxies(nil); err != nil {
+			slog.Error("Error setting internal trusted proxies", "error", err)
 		}
 	}
 

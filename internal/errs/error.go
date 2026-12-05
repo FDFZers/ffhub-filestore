@@ -18,7 +18,7 @@ type ErrorInfo struct {
 	Details []string `json:"details,omitempty"`
 }
 
-// Error 是对外返回的错误对象。sealed 为 true 时，handling.Wrap 不会再自动追加端点级文案。
+// Error 是对外返回的错误对象。sealed 为 true 时，httpx.Wrap 不会再自动追加端点级文案。
 type Error struct {
 	HTTPCode int
 	Info     ErrorInfo
@@ -132,6 +132,11 @@ func BlobTooLargeError() *Error {
 // ConflictError 返回 409 conflict，表示唯一约束或状态冲突。
 func ConflictError() *Error {
 	return CreateError(http.StatusConflict, "conflict")
+}
+
+// ServiceUnavailableError 返回 503 service_unavailable，表示依赖的认证服务不可用。
+func ServiceUnavailableError() *Error {
+	return CreateError(http.StatusServiceUnavailable, "service_unavailable")
 }
 
 // AltchaError 返回 403 altcha_error，表示人机验证（Altcha）未通过。
