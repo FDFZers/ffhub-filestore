@@ -7,30 +7,40 @@ import (
 	"ffhub-filestore/internal/service/studentid"
 )
 
+// IsAdmin 判断上下文是否是管理端 user token。
+// 只有 user token + files.read 才视为管理员；OAuth 令牌无法获得 files.read。
+func IsAdmin(ctx *studentid.UserContext) bool {
+	return ctx != nil &&
+		ctx.TokenType == studentid.TokenTypeUser &&
+		ctx.HasPermission(studentid.PermissionFilesRead)
+}
+
 // AuthorizeFileRead 判断 JWT 调用方是否能读取文件；full 表示管理端完整视图。
+// 非管理员只能读取 unmanaged 且对自己可见的文件。
 func AuthorizeFileRead(ctx *studentid.UserContext, meta *model.FileMetadata) (full bool, err *errs.Error) {
 	if ctx == nil {
 		return false, errs.InvalidTokenError().AppendDetails("未提供令牌").Seal()
 	}
 
-	// 管理端无可见性限制；OAuth 令牌拿不到 files.read，因此不会走到这里。
-	if ctx.TokenType == studentid.TokenTypeUser && ctx.HasPermission(studentid.PermissionFilesRead) {
+	if IsAdmin(ctx) {
 		return true, nil
 	}
 
+	// 非管理员一律不能通过用户接口读取 managed 文件。
 	if meta.Managed {
 		return false, errs.ForbiddenError().AppendDetails("受管理的文件不支持用户接口访问").Seal()
 	}
 
-	if meta.UserID.Valid && meta.UserID.Int64 == ctx.UserID {
-		if ctx.HasPermission(studentid.PermissionFileRead) {
-			return false, nil
-		}
-		return false, errs.PermissionDeniedError().AppendDetails("权限不足").Seal()
+	if meta.UserID.Valid && meta.UserID.Int64 == ctx.UserID && ctx.HasPermission(studentid.PermissionFileRead) {
+		return false, nil
 	}
 
 	if meta.Visibility == model.FileVisibilityPublic && ctx.HasPermission(studentid.PermissionFilesReadAllowed) {
 		return false, nil
+	}
+
+	if meta.UserID.Valid && meta.UserID.Int64 == ctx.UserID {
+		return false, errs.PermissionDeniedError().AppendDetails("权限不足").Seal()
 	}
 
 	return false, errs.NotFoundError().AppendDetails("文件不存在").Seal()

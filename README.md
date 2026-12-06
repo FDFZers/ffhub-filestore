@@ -48,10 +48,12 @@ internal/
 
 - HMAC：`Authorization: Bearer <HMAC token>` 或 `?token=`；用于 managed 文件读写和内部接口。
 - student-id JWT：`Authorization: Bearer <student-id JWT>`；用于 unmanaged 文件的用户/OAuth/管理端操作。
-- `GET /api/v1/file/*slug`、`PATCH/DELETE /api/v1/files/file/*slug` 按令牌类型分派：
+- `GET /api/v1/file/*slug` 只返回文件内容；`GET /api/v1/info/*slug` 返回文件信息。
+- `PATCH/DELETE /api/v1/files/file/*slug` 按令牌类型分派：
   - HMAC upload → managed 文件；
   - user token + `files.update` → 任意文件（管理端）；
   - user/oauth token + `file.update` / `file.delete` → 自己的 unmanaged 文件。
+- 非管理员 JWT 访问 `/api/v1/file/*slug`、`/api/v1/info/*slug` 只能读取 unmanaged 且对自己可见的文件（自己的文件，或 `files.read.allowed` 可见的 public 文件）；managed 文件一律 403。
 - 没有匿名文件访问。
 - `managed` 字段只出现在管理端/HMAC 视角；用户/OAuth 响应不包含 `managed`，也看不到 managed 文件。
 
@@ -61,7 +63,8 @@ internal/
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| `GET` | `/file/*slug` | 统一获取文件内容/信息；`?info=1` 返回 JSON |
+| `GET` | `/file/*slug` | 获取文件内容；信息请使用 `/info/*slug` |
+| `GET` | `/info/*slug` | 获取文件信息；HMAC 或 student-id JWT |
 | `POST` | `/files` | 上传 unmanaged 文件（multipart） |
 | `GET` | `/files` | 列出自己的文件 |
 | `GET` | `/files/storage` | 自己的占用统计 |

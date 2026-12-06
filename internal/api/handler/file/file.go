@@ -21,7 +21,12 @@ func pathSlug(c *gin.Context) string {
 
 // InitPublicRoutes 注册统一的文件读取、修改、删除接口。
 func InitPublicRoutes(api *gin.RouterGroup) {
-	api.GET("/file/*slug", httpx.Wrap("文件访问失败", unifiedFileHandler))
+	api.GET("/file/*slug", httpx.Wrap("文件访问失败", func(c *gin.Context) *errs.Error {
+		return dispatchFile(c, false)
+	}))
+	api.GET("/info/*slug", httpx.Wrap("文件信息获取失败", func(c *gin.Context) *errs.Error {
+		return dispatchFile(c, true)
+	}))
 	api.PATCH("/files/file/*slug", httpx.Wrap("文件数据修改失败", updateFileHandler))
 	api.DELETE("/files/file/*slug", httpx.Wrap("文件删除失败", deleteFileHandler))
 }
@@ -59,12 +64,12 @@ func InitInternalRoutes(internal *gin.RouterGroup) {
 	authed.DELETE("/ban/*slug", httpx.Wrap("文件解封失败", unbanFileHandler))
 }
 
-func unifiedFileHandler(c *gin.Context) *errs.Error {
+// dispatchFile 根据 token 分派 HMAC managed 或 JWT 访问。
+func dispatchFile(c *gin.Context, wantInfo bool) *errs.Error {
 	slug := pathSlug(c)
 	if !strings.HasPrefix(slug, "/") {
 		return errs.BadRequestError().AppendDetails("无效的 Slug")
 	}
-	wantInfo := queryBool(c, "info")
 
 	if token := strings.TrimSpace(c.Query("token")); token != "" {
 		return serveManagedFile(c, slug, token, wantInfo)
@@ -159,9 +164,4 @@ func ensureBlobExists(c *gin.Context, meta *model.FileMetadata) *errs.Error {
 		return errs.NotFoundError().AppendDetails("文件不存在")
 	}
 	return nil
-}
-
-func queryBool(c *gin.Context, key string) bool {
-	value := c.Query(key)
-	return value == "1" || value == "true"
 }
