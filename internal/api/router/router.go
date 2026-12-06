@@ -1,6 +1,7 @@
 package router
 
 import (
+	"ffhub-filestore/internal/errs"
 	"strings"
 	"time"
 
@@ -53,6 +54,10 @@ func InitInternalRouter(r *gin.Engine) {
 	upload.InitRoutes(internal)
 	file.InitInternalRoutes(internal)
 	file.InitAdminRoutes(internal)
+
+	r.NoRoute(func(c *gin.Context) {
+		c.JSON(404, errs.ErrorInfo{Error: "not_found"})
+	})
 }
 
 func InitHealthCheckRouter(r *gin.Engine) {
