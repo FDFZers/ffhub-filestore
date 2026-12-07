@@ -18,8 +18,6 @@ import (
 )
 
 type serveOptions struct {
-	// managedHMAC 为 true 时沿用既有 managed 行为：默认 inline，不额外加安全头。
-	managedHMAC bool
 	// forceAttachment 为 true 时始终 attachment（管理端）。
 	forceAttachment bool
 }
@@ -47,17 +45,15 @@ func serveBlob(c *gin.Context, meta *model.FileMetadata, options serveOptions) *
 	if download := c.Query("download"); download == "1" || download == "true" {
 		disposition = "attachment"
 	}
-	if !options.managedHMAC && !options.forceAttachment && !validation.IsSafeInlineMIMEType(meta.ContentType) {
+	if !options.forceAttachment && !validation.IsSafeInlineMIMEType(meta.ContentType) {
 		disposition = "attachment"
 	}
 
 	c.Header("Content-Type", meta.ContentType)
 	c.Header("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": meta.Filename}))
-	if !options.managedHMAC {
-		c.Header("X-Content-Type-Options", "nosniff")
-		c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
-		c.Header("Cache-Control", "private, max-age=0")
-	}
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
+	c.Header("Cache-Control", "private, max-age=0")
 
 	http.ServeContent(c.Writer, c.Request, meta.Filename, meta.UpdatedAt, f)
 	return nil

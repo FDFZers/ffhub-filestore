@@ -113,7 +113,7 @@ func serveManagedFile(c *gin.Context, slug, token string, wantInfo bool) *errs.E
 	if ban != nil {
 		return bannedError(ban)
 	}
-	return serveBlob(c, meta, serveOptions{managedHMAC: true})
+	return serveBlob(c, meta, serveOptions{})
 }
 
 // serveUserFile 处理 user/OAuth JWT 对 unmanaged 文件的访问。
